@@ -30,7 +30,7 @@ func (s *Server) routes(auth func(http.Handler) http.Handler) http.Handler {
 	mux.Handle("DELETE /notes/{id}", auth(http.HandlerFunc(s.DeleteNoteHandler)))
 	mux.Handle("PATCH /notes/{id}", auth(http.HandlerFunc(s.updateNoteHandler)))
 	mux.Handle("GET /notes", auth(http.HandlerFunc(s.getNotesHandler)))
-	return mux
+	return logging(recovery(mux))
 }
 
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
