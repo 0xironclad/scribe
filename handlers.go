@@ -14,6 +14,8 @@ import (
 const (
 	maxTitleChars = 200
 	maxBodyBytes  = 51200
+	defaultLimit  = 20
+	maxLimit      = 100
 )
 
 type Server struct {
@@ -27,7 +29,7 @@ func (s *Server) routes(auth func(http.Handler) http.Handler) http.Handler {
 	mux.Handle("GET /notes/{id}", auth(http.HandlerFunc(s.getNoteHandler)))
 	mux.Handle("DELETE /notes/{id}", auth(http.HandlerFunc(s.DeleteNoteHandler)))
 	mux.Handle("PATCH /notes/{id}", auth(http.HandlerFunc(s.updateNoteHandler)))
-	mux.Handle("GET /notes", auth(http.HandleFunc(s.GetNotesHandler)))
+	mux.Handle("GET /notes", auth(http.HandlerFunc(s.getNotesHandler)))
 	return mux
 }
 
@@ -35,8 +37,65 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *Server) GetNotesHandler(w http.ResponseWriter, r *http.Request) ([]store.Note, error) {
-	
+func (s *Server) getNotesHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+
+	q := r.URL.Query()
+	params := store.ListParams{Limit: defaultLimit}
+
+	if v := q.Get("archived"); v != "" {
+		archived, err := strconv.ParseBool(v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation_error", "archived must be true or false")
+			return
+		}
+		params.Archived = archived
+	}
+
+	if v := q.Get("limit"); v != "" {
+		limit, err := strconv.Atoi(v)
+		if err != nil || limit < 1 || limit > maxLimit {
+			writeError(w, http.StatusBadRequest, "validation_error", "limit must be between 1 and 100")
+			return
+		}
+		params.Limit = limit
+	}
+
+	if v := q.Get("cursor"); v != "" {
+		cursor, err := decodeCursor(v)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_cursor", "cursor is not valid")
+			return
+		}
+		params.After = &cursor
+	}
+
+	notes, hasMore, err := s.notes.List(r.Context(), userID, params)
+	if err != nil {
+		log.Printf("list notes: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
+		return
+	}
+
+	resp := struct {
+		Notes      []store.Note `json:"notes"`
+		NextCursor string       `json:"next_cursor,omitempty"`
+	}{Notes: notes}
+
+	if hasMore {
+		last := notes[len(notes)-1]
+		resp.NextCursor = encodeCursor(store.Cursor{
+			Pinned:    last.Pinned,
+			UpdatedAt: last.UpdatedAt,
+			ID:        last.ID,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) createNoteHandler(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +167,7 @@ func (s *Server) getNoteHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, note)
 }
 
-func (s *Server)DeleteNoteHandler(w http.ResponseWriter, r *http.Request) {
+func (s *Server) DeleteNoteHandler(w http.ResponseWriter, r *http.Request) {
 	userID, ok := userIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -134,7 +193,7 @@ func (s *Server)DeleteNoteHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) updateNoteHandler (w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateNoteHandler(w http.ResponseWriter, r *http.Request) {
 	userID, ok := userIDFromContext(r.Context())
 	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
@@ -156,7 +215,7 @@ func (s *Server) updateNoteHandler (w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
-	if req.Title == nil && req.Body == nil && req.Pinned == nil && req.Archived==nil {
+	if req.Title == nil && req.Body == nil && req.Pinned == nil && req.Archived == nil {
 		writeError(w, http.StatusBadRequest, "empty_body", "the fields in the request body must be valid")
 		return
 	}
@@ -168,14 +227,15 @@ func (s *Server) updateNoteHandler (w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Body != nil {
-	if len(*req.Body) > maxBodyBytes {
-		writeError(w, http.StatusBadRequest, "validation_error", "body must be at most 50 KB")
-		return
-	}}
+		if len(*req.Body) > maxBodyBytes {
+			writeError(w, http.StatusBadRequest, "validation_error", "body must be at most 50 KB")
+			return
+		}
+	}
 	note, err := s.notes.Update(r.Context(), userID, id, store.NoteUpdate{
-		Title: req.Title,
-		Body: req.Body,
-		Pinned: req.Pinned,
+		Title:    req.Title,
+		Body:     req.Body,
+		Pinned:   req.Pinned,
 		Archived: req.Archived,
 	})
 
@@ -193,8 +253,6 @@ func (s *Server) updateNoteHandler (w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, note)
 
 }
-
-
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	js, err := json.Marshal(v)
