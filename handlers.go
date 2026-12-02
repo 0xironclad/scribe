@@ -1,0 +1,215 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"unicode/utf8"
+
+	"github.com/0xironclad/scribe/internal/store"
+)
+
+const (
+	maxTitleChars = 200
+	maxBodyBytes  = 51200
+)
+
+type Server struct {
+	notes store.NoteRepository
+}
+
+func (s *Server) routes(auth func(http.Handler) http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", s.healthHandler)
+	mux.Handle("POST /notes", auth(http.HandlerFunc(s.createNoteHandler)))
+	mux.Handle("GET /notes/{id}", auth(http.HandlerFunc(s.getNoteHandler)))
+	mux.Handle("DELETE /notes/{id}", auth(http.HandlerFunc(s.DeleteNoteHandler)))
+	mux.Handle("PATCH /notes/{id}", auth(http.HandlerFunc(s.updateNoteHandler)))
+	mux.Handle("GET /notes", auth(http.HandleFunc(s.GetNotesHandler)))
+	return mux
+}
+
+func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) GetNotesHandler(w http.ResponseWriter, r *http.Request) ([]store.Note, error) {
+	
+}
+
+func (s *Server) createNoteHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+
+	var req struct {
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		Pinned bool   `json:"pinned"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+		return
+	}
+
+	if n := utf8.RuneCountInString(req.Title); n < 1 || n > maxTitleChars {
+		writeError(w, http.StatusBadRequest, "validation_error", "title must be 1 to 200 characters")
+		return
+	}
+	if len(req.Body) > maxBodyBytes {
+		writeError(w, http.StatusBadRequest, "validation_error", "body must be at most 50 KB")
+		return
+	}
+
+	note, err := s.notes.Create(r.Context(), store.Note{
+		UserID: userID,
+		Title:  req.Title,
+		Body:   req.Body,
+		Pinned: req.Pinned,
+	})
+	if err != nil {
+		log.Printf("create note: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, note)
+}
+
+func (s *Server) getNoteHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a number")
+		return
+	}
+
+	note, err := s.notes.Get(r.Context(), userID, id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "note not found")
+		return
+	}
+	if err != nil {
+		log.Printf("get note: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, note)
+}
+
+func (s *Server)DeleteNoteHandler(w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a number")
+		return
+	}
+
+	if err := s.notes.Delete(r.Context(), userID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "note not found")
+			return
+		}
+		log.Printf("get note: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) updateNoteHandler (w http.ResponseWriter, r *http.Request) {
+	userID, ok := userIDFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a number")
+		return
+	}
+
+	var req struct {
+		Title    *string `json:"title"`
+		Body     *string `json:"body"`
+		Pinned   *bool   `json:"pinned"`
+		Archived *bool   `json:"archived"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
+		return
+	}
+	if req.Title == nil && req.Body == nil && req.Pinned == nil && req.Archived==nil {
+		writeError(w, http.StatusBadRequest, "empty_body", "the fields in the request body must be valid")
+		return
+	}
+
+	if req.Title != nil {
+		if n := utf8.RuneCountInString(*req.Title); n < 1 || n > maxTitleChars {
+			writeError(w, http.StatusBadRequest, "validation_error", "title must be 1 to 200 characters")
+			return
+		}
+	}
+	if req.Body != nil {
+	if len(*req.Body) > maxBodyBytes {
+		writeError(w, http.StatusBadRequest, "validation_error", "body must be at most 50 KB")
+		return
+	}}
+	note, err := s.notes.Update(r.Context(), userID, id, store.NoteUpdate{
+		Title: req.Title,
+		Body: req.Body,
+		Pinned: req.Pinned,
+		Archived: req.Archived,
+	})
+
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "note not found")
+		return
+	}
+
+	if err != nil {
+		log.Printf("Update note: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, note)
+
+}
+
+
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	js, err := json.Marshal(v)
+	if err != nil {
+		log.Printf("encode response: %v", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(js)
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, map[string]any{
+		"error": map[string]string{"code": code, "message": message},
+	})
+}
