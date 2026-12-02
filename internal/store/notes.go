@@ -20,12 +20,20 @@ type Note struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type NoteUpdate struct {
+	Title    *string
+	Body     *string
+	Pinned   *bool
+	Archived *bool
+}
+
 var ErrNotFound = errors.New("note not found")
 
 type NoteRepository interface {
 	Create(ctx context.Context, n Note) (Note, error)
 	Get(ctx context.Context, userID, id int64) (Note, error)
-	// Delete(ctx context.Context, userID, id int64) error
+	Delete(ctx context.Context, userID, id int64) error
+	Update(ctx context.Context, userID, id int64, u NoteUpdate) (Note, error)
 }
 
 type PostgresNoteRepository struct {
@@ -43,8 +51,8 @@ func (r *PostgresNoteRepository) Create(ctx context.Context, n Note) (Note, erro
 						   INSERT INTO notes (user_id, title, body, pinned)
 						   VALUES ($1, $2, $3, $4)
 						   RETURNING id, user_id, title, body, pinned, archived, created_at, updated_at`,
-						   n.UserID, n.Title, n.Body, n.Pinned,
-						  ).Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &n.Pinned, &n.Archived, &n.CreatedAt, &n.UpdatedAt)
+		n.UserID, n.Title, n.Body, n.Pinned,
+	).Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &n.Pinned, &n.Archived, &n.CreatedAt, &n.UpdatedAt)
 	if err != nil {
 		return Note{}, err
 	}
@@ -57,8 +65,8 @@ func (r *PostgresNoteRepository) Get(ctx context.Context, userID, id int64) (Not
 						   SELECT id, user_id, title, body, pinned, archived, created_at, updated_at
 						   FROM notes
 						   WHERE id = $1 AND user_id = $2`,
-						   id, userID,
-						  ).Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &n.Pinned, &n.Archived, &n.CreatedAt, &n.UpdatedAt)
+		id, userID,
+	).Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &n.Pinned, &n.Archived, &n.CreatedAt, &n.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Note{}, ErrNotFound
 	}
@@ -68,4 +76,41 @@ func (r *PostgresNoteRepository) Get(ctx context.Context, userID, id int64) (Not
 	return n, nil
 }
 
+func (r *PostgresNoteRepository) Delete(ctx context.Context, userID, id int64) error {
+	var deletedID int64
+	err := r.pool.QueryRow(ctx, `
+		DELETE FROM notes
+		WHERE id = $1 AND user_id = $2
+		RETURNING id`,
+		id, userID,
+	).Scan(&deletedID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return nil
+}
 
+func (r *PostgresNoteRepository) Update(ctx context.Context, userID, id int64, u NoteUpdate) (Note, error) {
+	var n Note
+	err := r.pool.QueryRow(ctx, `
+		UPDATE notes
+		SET title      = COALESCE($3, title),
+		    body       = COALESCE($4, body),
+		    pinned     = COALESCE($5, pinned),
+		    archived   = COALESCE($6, archived),
+		    updated_at = now()
+		WHERE id = $1 AND user_id = $2
+		RETURNING id, user_id, title, body, pinned, archived, created_at, updated_at`,
+		id, userID, u.Title, u.Body, u.Pinned, u.Archived,
+	).Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &n.Pinned, &n.Archived, &n.CreatedAt, &n.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Note{}, ErrNotFound
+	}
+	if err != nil {
+		return Note{}, err
+	}
+	return n, nil
+}
