@@ -27,6 +27,18 @@ type NoteUpdate struct {
 	Archived *bool
 }
 
+type Cursor struct {
+	Pinned    bool      `json:"pinned"`
+	UpdatedAt time.Time `json:"updated_at"`
+	ID        int64     `json:"id"`
+}
+
+type ListParams struct {
+	Archived bool
+	Limit    int
+	After    *Cursor
+}
+
 var ErrNotFound = errors.New("note not found")
 
 type NoteRepository interface {
@@ -34,6 +46,7 @@ type NoteRepository interface {
 	Get(ctx context.Context, userID, id int64) (Note, error)
 	Delete(ctx context.Context, userID, id int64) error
 	Update(ctx context.Context, userID, id int64, u NoteUpdate) (Note, error)
+	List(ctx context.Context, userID int64, p ListParams) ([]Note, bool, error)
 }
 
 type PostgresNoteRepository struct {
@@ -113,4 +126,53 @@ func (r *PostgresNoteRepository) Update(ctx context.Context, userID, id int64, u
 		return Note{}, err
 	}
 	return n, nil
+}
+
+func (r *PostgresNoteRepository) List(ctx context.Context, userID int64, p ListParams) ([]Note, bool, error) {
+	const cols = `id, user_id, title, body, pinned, archived, created_at, updated_at`
+
+	var rows pgx.Rows
+	var err error
+	if p.After == nil {
+		rows, err = r.pool.Query(ctx, `
+			SELECT `+cols+`
+			FROM notes
+			WHERE user_id = $1 AND archived = $2
+			ORDER BY pinned DESC, updated_at DESC, id DESC
+			LIMIT $3`,
+			userID, p.Archived, p.Limit+1,
+		)
+	} else {
+		rows, err = r.pool.Query(ctx, `
+			SELECT `+cols+`
+			FROM notes
+			WHERE user_id = $1 AND archived = $2
+			  AND (pinned, updated_at, id) < ($3, $4, $5)
+			ORDER BY pinned DESC, updated_at DESC, id DESC
+			LIMIT $6`,
+			userID, p.Archived, p.After.Pinned, p.After.UpdatedAt, p.After.ID, p.Limit+1,
+		)
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+
+	notes := make([]Note, 0, p.Limit+1)
+	for rows.Next() {
+		var n Note
+		if err := rows.Scan(&n.ID, &n.UserID, &n.Title, &n.Body, &n.Pinned, &n.Archived, &n.CreatedAt, &n.UpdatedAt); err != nil {
+			return nil, false, err
+		}
+		notes = append(notes, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+
+	hasMore := len(notes) > p.Limit
+	if hasMore {
+		notes = notes[:p.Limit]
+	}
+	return notes, hasMore, nil
 }
