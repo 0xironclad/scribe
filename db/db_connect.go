@@ -10,14 +10,21 @@ import (
 	"github.com/joho/godotenv"
 )
 
-func ConnectFromEnv(ctx context.Context) (*pgxpool.Pool, error) {
+func databaseURLFromEnv() (string, error) {
 	_ = godotenv.Load(".env.local")
 
 	url := os.Getenv("DATABASE_URL")
 	if url == "" {
-		return nil, errors.New("DATABASE_URL is not set")
+		return "", errors.New("DATABASE_URL is not set")
 	}
+	return url, nil
+}
 
+func ConnectFromEnv(ctx context.Context) (*pgxpool.Pool, error) {
+	url, err := databaseURLFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	return Connect(ctx, url)
 }
 

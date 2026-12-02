@@ -11,6 +11,10 @@ import (
 )
 
 func main() {
+	if err := db.MigrateFromEnv(); err != nil {
+		log.Fatalf("migrate: %v", err)
+	}
+
 	pool, err := db.ConnectFromEnv(context.Background())
 	if err != nil {
 		log.Fatalf("database: %v", err)
