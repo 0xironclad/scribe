@@ -3,7 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"unicode/utf8"
@@ -19,7 +19,15 @@ const (
 )
 
 type Server struct {
-	notes store.NoteRepository
+	notes  store.NoteRepository
+	logger *slog.Logger
+}
+
+func newServer(notes store.NoteRepository, logger *slog.Logger) *Server {
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Server{notes: notes, logger: logger}
 }
 
 func (s *Server) routes(auth func(http.Handler) http.Handler) http.Handler {
@@ -30,7 +38,7 @@ func (s *Server) routes(auth func(http.Handler) http.Handler) http.Handler {
 	mux.Handle("DELETE /notes/{id}", auth(http.HandlerFunc(s.DeleteNoteHandler)))
 	mux.Handle("PATCH /notes/{id}", auth(http.HandlerFunc(s.updateNoteHandler)))
 	mux.Handle("GET /notes", auth(http.HandlerFunc(s.getNotesHandler)))
-	return logging(recovery(mux))
+	return logging(s.logger, recovery(s.logger, mux))
 }
 
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
@@ -76,7 +84,7 @@ func (s *Server) getNotesHandler(w http.ResponseWriter, r *http.Request) {
 
 	notes, hasMore, err := s.notes.List(r.Context(), userID, params)
 	if err != nil {
-		log.Printf("list notes: %v", err)
+		s.logger.Error("list notes", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
 		return
 	}
@@ -132,7 +140,7 @@ func (s *Server) createNoteHandler(w http.ResponseWriter, r *http.Request) {
 		Pinned: req.Pinned,
 	})
 	if err != nil {
-		log.Printf("create note: %v", err)
+		s.logger.Error("create note", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
 		return
 	}
@@ -159,7 +167,7 @@ func (s *Server) getNoteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		log.Printf("get note: %v", err)
+		s.logger.Error("get note", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
 		return
 	}
@@ -186,7 +194,7 @@ func (s *Server) DeleteNoteHandler(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "not_found", "note not found")
 			return
 		}
-		log.Printf("get note: %v", err)
+		s.logger.Error("delete note", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
 		return
 	}
@@ -245,7 +253,7 @@ func (s *Server) updateNoteHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		log.Printf("Update note: %v", err)
+		s.logger.Error("update note", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
 		return
 	}
@@ -257,7 +265,7 @@ func (s *Server) updateNoteHandler(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	js, err := json.Marshal(v)
 	if err != nil {
-		log.Printf("encode response: %v", err)
+		slog.Error("encode response", "error", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

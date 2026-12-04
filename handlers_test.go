@@ -4,11 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +17,6 @@ const (
 	ownerID    int64 = 1
 	strangerID int64 = 2
 )
-
-func TestMain(m *testing.M) {
-	log.SetOutput(io.Discard)
-	os.Exit(m.Run())
-}
 
 type fakeRepo struct {
 	notes  map[int64]store.Note
@@ -111,7 +103,7 @@ func (f *fakeRepo) List(ctx context.Context, userID int64, p store.ListParams) (
 
 func newTestServer() (*fakeRepo, http.Handler) {
 	repo := newFakeRepo()
-	srv := &Server{notes: repo}
+	srv := newServer(repo, nil)
 	return repo, srv.routes(stubAuth(ownerID))
 }
 
@@ -465,7 +457,7 @@ func TestListNotesResponse(t *testing.T) {
 
 func TestProtectedRoutesRequireAuth(t *testing.T) {
 	passThrough := func(next http.Handler) http.Handler { return next }
-	srv := &Server{notes: newFakeRepo()}
+	srv := newServer(newFakeRepo(), nil)
 	h := srv.routes(passThrough)
 
 	routes := []struct{ method, path, body string }{
@@ -506,35 +498,65 @@ func TestPanicRecovery(t *testing.T) {
 	}
 }
 
-func TestLoggingMiddleware(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(io.Discard) })
+func logRecords(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var records []map[string]any
+	dec := json.NewDecoder(buf)
+	for dec.More() {
+		var rec map[string]any
+		if err := dec.Decode(&rec); err != nil {
+			t.Fatalf("log line is not JSON: %v", err)
+		}
+		records = append(records, rec)
+	}
+	return records
+}
 
+func TestLoggingMiddleware(t *testing.T) {
 	tests := []struct {
-		name    string
-		handler http.HandlerFunc
-		want    string
+		name       string
+		handler    http.HandlerFunc
+		wantStatus float64
 	}{
-		{"explicit status", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) }, "GET /brew 418"},
-		{"implicit 200", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }, "GET /brew 200"},
+		{"explicit status", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) }, 418},
+		{"implicit 200", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) }, 200},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			buf.Reset()
-			do(logging(tc.handler), "GET", "/brew", "")
-			if !strings.Contains(buf.String(), tc.want) {
-				t.Fatalf("log = %q, want it to contain %q", buf.String(), tc.want)
+			var buf bytes.Buffer
+			do(logging(newLogger(&buf, "json"), tc.handler), "GET", "/brew", "")
+
+			records := logRecords(t, &buf)
+			if len(records) != 1 {
+				t.Fatalf("got %d records, want 1: %v", len(records), records)
+			}
+			rec := records[0]
+			if rec["msg"] != "request" || rec["method"] != "GET" || rec["path"] != "/brew" || rec["status"] != tc.wantStatus {
+				t.Fatalf("record = %v, want GET /brew %v", rec, tc.wantStatus)
+			}
+			if _, ok := rec["duration"]; !ok {
+				t.Fatalf("record has no duration: %v", rec)
 			}
 		})
 	}
 
-	t.Run("a recovered panic is logged as 500", func(t *testing.T) {
-		buf.Reset()
+	t.Run("a recovered panic logs the stack and a 500", func(t *testing.T) {
+		var buf bytes.Buffer
+		logger := newLogger(&buf, "json")
 		boom := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { panic("boom") })
-		do(logging(recovery(boom)), "GET", "/boom", "")
-		if !strings.Contains(buf.String(), "GET /boom 500") {
-			t.Fatalf("log = %q, want a 500 request line", buf.String())
+		do(logging(logger, recovery(logger, boom)), "GET", "/boom", "")
+
+		records := logRecords(t, &buf)
+		if len(records) != 2 {
+			t.Fatalf("got %d records, want 2: %v", len(records), records)
+		}
+		panicRec, reqRec := records[0], records[1]
+		stack, _ := panicRec["stack"].(string)
+		if panicRec["level"] != "ERROR" || panicRec["panic"] != "boom" || stack == "" {
+			t.Fatalf("panic record = %v", panicRec)
+		}
+		if reqRec["status"] != float64(500) || reqRec["path"] != "/boom" {
+			t.Fatalf("request record = %v, want 500 for /boom", reqRec)
 		}
 	})
 }

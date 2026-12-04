@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
-	"os"
 	"runtime/debug"
-	"strconv"
 	"time"
 )
 
@@ -25,23 +23,33 @@ func (r *statusRecorder) Unwrap() http.ResponseWriter {
 	return r.ResponseWriter
 }
 
-func logging(next http.Handler) http.Handler {
+func logging(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		log.Printf("%s %s %d %s", r.Method, r.URL.Path, rec.status, time.Since(start))
+		logger.LogAttrs(r.Context(), slog.LevelInfo, "request",
+			slog.String("method", r.Method),
+			slog.String("path", r.URL.Path),
+			slog.Int("status", rec.status),
+			slog.Duration("duration", time.Since(start)),
+		)
 	})
 }
 
-func recovery(next http.Handler) http.Handler {
+func recovery(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
-				log.Printf("panic: %v\n%s", v, debug.Stack())
+				logger.Error("panic recovered",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", fmt.Sprint(v),
+					"stack", string(debug.Stack()),
+				)
 				writeError(w, http.StatusInternalServerError, "internal_error", "something went wrong")
 			}
 		}()
@@ -52,14 +60,6 @@ func recovery(next http.Handler) http.Handler {
 type contextKey string
 
 const userIDKey contextKey = "userID"
-
-func stubUserIDFromEnv() (int64, error) {
-	raw := os.Getenv("STUB_USER_ID")
-	if raw == "" {
-		return 0, errors.New("STUB_USER_ID is not set")
-	}
-	return strconv.ParseInt(raw, 10, 64)
-}
 
 func stubAuth(userID int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

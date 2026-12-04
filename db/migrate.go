@@ -12,14 +12,6 @@ import (
 	"github.com/0xironclad/scribe/migrations"
 )
 
-func MigrateFromEnv() error {
-	url, err := databaseURLFromEnv()
-	if err != nil {
-		return err
-	}
-	return Migrate(url)
-}
-
 func Migrate(url string) error {
 	src, err := iofs.New(migrations.FS, ".")
 	if err != nil {
