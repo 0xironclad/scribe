@@ -22,7 +22,7 @@ Migrations in `migrations/` run automatically on startup. Ctrl-C shuts down grac
 | PATCH | `/notes/{id}` | Update some fields |
 | DELETE | `/notes/{id}` | Delete a note |
 
-Auth is currently a stub (`STUB_USER_ID`). JWT auth is in progress.
+Notes routes require `Authorization: Bearer <jwt>`. Register and login endpoints are in progress.
 
 ## Test
 
