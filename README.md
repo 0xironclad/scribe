@@ -1,0 +1,31 @@
+# scribe
+
+A notes REST API in Go, built with the standard library (`net/http`), `pgx` and Postgres. See [DESIGN.md](DESIGN.md) for the full design.
+
+## Run
+
+```sh
+cp .env.example .env.local   # then fill in DATABASE_URL
+go run .
+```
+
+Migrations in `migrations/` run automatically on startup. Ctrl-C shuts down gracefully.
+
+## Endpoints
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/healthz` | Health check |
+| POST | `/notes` | Create a note |
+| GET | `/notes` | List notes (`?archived=`, `?limit=`, `?cursor=`) |
+| GET | `/notes/{id}` | Get a note |
+| PATCH | `/notes/{id}` | Update some fields |
+| DELETE | `/notes/{id}` | Delete a note |
+
+Auth is currently a stub (`STUB_USER_ID`). JWT auth is in progress.
+
+## Test
+
+```sh
+go test ./...
+```

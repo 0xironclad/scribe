@@ -4,6 +4,8 @@ go 1.26.3
 
 require github.com/jackc/pgx/v5 v5.13.0
 
+require github.com/golang-jwt/jwt/v5 v5.4.0
+
 require (
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/jackc/pgerrcode v0.0.0-20220416144525-469b46aa5efa // indirect
