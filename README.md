@@ -1,7 +1,5 @@
 # scribe
 
-A notes REST API in Go, built with the standard library (`net/http`), `pgx` and Postgres. See [DESIGN.md](DESIGN.md) for the full design.
-
 ## Run
 
 ```sh
