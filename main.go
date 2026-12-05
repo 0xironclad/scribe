@@ -53,5 +53,5 @@ func run() error {
 	context.AfterFunc(ctx, stop)
 
 	srv := newServer(store.NewPostgresNoteRepository(pool), logger)
-	return serve(ctx, ln, srv.routes(stubAuth(cfg.StubUserID)), cfg.ShutdownTimeout, logger)
+	return serve(ctx, ln, srv.routes(jwtAuth([]byte(cfg.JWTSecret))), cfg.ShutdownTimeout, logger)
 }

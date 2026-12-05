@@ -9,12 +9,14 @@ import (
 	"time"
 )
 
+const minJWTSecretBytes = 32
+
 type config struct {
 	DatabaseURL     string
 	Port            string
-	StubUserID      int64
 	LogFormat       string
 	ShutdownTimeout time.Duration
+	JWTSecret       string
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -23,6 +25,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		Port:            "8080",
 		LogFormat:       "text",
 		ShutdownTimeout: 10 * time.Second,
+		JWTSecret:       getenv("JWT_SECRET_KEY"),
 	}
 	var errs []error
 
@@ -30,12 +33,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 		errs = append(errs, errors.New("DATABASE_URL is not set"))
 	}
 
-	if v := getenv("STUB_USER_ID"); v == "" {
-		errs = append(errs, errors.New("STUB_USER_ID is not set"))
-	} else if id, err := strconv.ParseInt(v, 10, 64); err != nil || id < 1 {
-		errs = append(errs, fmt.Errorf("STUB_USER_ID must be a positive number, got %q", v))
-	} else {
-		cfg.StubUserID = id
+	if cfg.JWTSecret == "" {
+		errs = append(errs, errors.New("JWT_SECRET_KEY is not set"))
+	} else if len(cfg.JWTSecret) < minJWTSecretBytes {
+		errs = append(errs, fmt.Errorf("JWT_SECRET_KEY must be at least %d bytes, got %d", minJWTSecretBytes, len(cfg.JWTSecret)))
 	}
 
 	if v := getenv("PORT"); v != "" {

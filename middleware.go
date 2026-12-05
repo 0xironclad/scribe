@@ -6,7 +6,10 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
+
+	"github.com/0xironclad/scribe/internal/auth"
 )
 
 type statusRecorder struct {
@@ -61,13 +64,37 @@ type contextKey string
 
 const userIDKey contextKey = "userID"
 
-func stubAuth(userID int64) func(http.Handler) http.Handler {
+func jwtAuth(secret []byte) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			token, ok := bearerToken(r)
+			if !ok {
+				writeUnauthorized(w, "missing bearer token")
+				return
+			}
+			userID, err := auth.VerifyToken(token, secret)
+			if err != nil {
+				writeUnauthorized(w, "invalid or expired token")
+				return
+			}
 			ctx := context.WithValue(r.Context(), userIDKey, userID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func bearerToken(r *http.Request) (string, bool) {
+	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	token = strings.TrimSpace(token)
+	return token, token != ""
+}
+
+func writeUnauthorized(w http.ResponseWriter, message string) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	writeError(w, http.StatusUnauthorized, "unauthorized", message)
 }
 
 func userIDFromContext(ctx context.Context) (int64, bool) {
