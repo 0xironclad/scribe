@@ -18,6 +18,15 @@ const (
 	strangerID int64 = 2
 )
 
+func stubAuth(userID int64) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx := context.WithValue(r.Context(), userIDKey, userID)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
 type fakeRepo struct {
 	notes  map[int64]store.Note
 	nextID int64
