@@ -2,7 +2,7 @@
 
 ## Live API
 
-The API is deployed at <https://scribe-jqvc.onrender.com>. Check service health at <https://scribe-jqvc.onrender.com/healthz>. The free-tier service may take about a minute to wake after a period without traffic.
+The API is deployed at <https://scribe-jqvc.onrender.com>. Check service health at <https://scribe-jqvc.onrender.com/healthz>. Interactive API documentation is available at <https://scribe-jqvc.onrender.com/docs>, backed by the [OpenAPI spec](https://scribe-jqvc.onrender.com/openapi.yaml). The free-tier service may take about a minute to wake after a period without traffic.
 
 ## Run
 
@@ -28,6 +28,8 @@ Stop the services with `docker compose down`. The database data remains in the `
 | Method | Path | Description |
 |---|---|---|
 | GET | `/healthz` | Health check |
+| GET | `/docs` | Scalar API reference |
+| GET | `/openapi.yaml` | OpenAPI document |
 | POST | `/notes` | Create a note |
 | GET | `/notes` | List notes (`?archived=`, `?limit=`, `?cursor=`) |
 | GET | `/notes/{id}` | Get a note |

@@ -1,0 +1,277 @@
+openapi: 3.1.0
+info:
+  title: Scribe Notes API
+  version: 1.0.0
+  description: |
+    REST API for user-owned notes. Note routes require a signed JWT bearer token.
+    The service currently verifies tokens but does not provide registration or login endpoints.
+servers:
+  - url: /
+    description: Current host
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      summary: Check API health
+      security: []
+      responses:
+        '200':
+          description: The API is healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                required: [status]
+  /notes:
+    get:
+      operationId: listNotes
+      summary: List the authenticated user's notes
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: archived
+          in: query
+          description: Filter by archive state. Defaults to false.
+          schema:
+            type: boolean
+            default: false
+        - name: limit
+          in: query
+          description: Maximum number of notes to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          description: Opaque cursor from the previous page's `next_cursor` value.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: A page of notes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createNote
+      summary: Create a note
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateNoteRequest'
+      responses:
+        '201':
+          description: The note was created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /notes/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Positive note ID.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+    get:
+      operationId: getNote
+      summary: Get a note
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The requested note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      operationId: updateNote
+      summary: Update fields on a note
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNoteRequest'
+      responses:
+        '200':
+          description: The updated note.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Note'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteNote
+      summary: Delete a note
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: The note was deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Note:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        body:
+          type: string
+        pinned:
+          type: boolean
+        archived:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, title, body, pinned, archived, created_at, updated_at]
+    CreateNoteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Required; 1–200 Unicode characters.
+        body:
+          type: string
+          description: Optional; defaults to an empty string and is limited to 51,200 UTF-8 bytes.
+        pinned:
+          type: boolean
+          default: false
+      required: [title]
+    UpdateNoteRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Provide at least one non-null field. Null values do not update a field.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          description: Limited to 51,200 UTF-8 bytes.
+        pinned:
+          type: boolean
+        archived:
+          type: boolean
+    NotePage:
+      type: object
+      properties:
+        notes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Note'
+        next_cursor:
+          type: string
+          description: Present when another page is available; pass it as the cursor query parameter.
+      required: [notes]
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+          required: [code, message]
+      required: [error]
+  responses:
+    BadRequest:
+      description: Invalid JSON, validation failure, invalid cursor, or invalid note ID.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: A valid bearer token is required.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: The note does not exist or belongs to another user.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: An unexpected server error occurred.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

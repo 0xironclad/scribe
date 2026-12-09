@@ -35,6 +35,8 @@ func newServer(notes store.NoteRepository, logger *slog.Logger) *Server {
 func (s *Server) routes(auth func(http.Handler) http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.healthHandler)
+	mux.HandleFunc("GET /docs", scalarDocsHandler)
+	mux.HandleFunc("GET /openapi.yaml", openAPISpecHandler)
 	mux.Handle("POST /notes", auth(http.HandlerFunc(s.createNoteHandler)))
 	mux.Handle("GET /notes/{id}", auth(http.HandlerFunc(s.getNoteHandler)))
 	mux.Handle("DELETE /notes/{id}", auth(http.HandlerFunc(s.DeleteNoteHandler)))
