@@ -9,6 +9,16 @@ go run .
 
 Migrations in `migrations/` run automatically on startup. Ctrl-C shuts down gracefully.
 
+## Run with Docker Compose
+
+```sh
+docker compose up --build
+```
+
+Compose builds the API image, starts Postgres, waits for its health check, then starts the API. The first run applies the embedded migrations automatically. The API is available at <http://localhost:8080/healthz>; set `API_PORT` to change the host port. Compose uses local-development credentials by default. Set `JWT_SECRET_KEY` and the `POSTGRES_*` variables for non-local use; do not use the defaults in production.
+
+Stop the services with `docker compose down`. The database data remains in the `postgres_data` volume; `docker compose down -v` also deletes it.
+
 ## Endpoints
 
 | Method | Path | Description |
@@ -28,4 +38,4 @@ Notes routes require `Authorization: Bearer <jwt>`. Register and login endpoints
 go test ./...
 ```
 
-The repository integration test starts a disposable `postgres:16-alpine` container and runs the embedded migrations against it. It requires Docker with a running daemon; when Docker is unavailable, that integration test is skipped so the unit suite remains runnable on machines without Docker.
+The repository integration test starts a disposable `postgres:16-alpine` container and runs the embedded migrations against it. It requires Docker with a running daemon; when Docker is unavailable, that integration test is skipped so the unit suite remains runnable on machines without Docker. GitHub Actions runs `go test -count=1 ./...` and builds the Docker image on pushes and pull requests.
