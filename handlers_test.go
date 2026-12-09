@@ -125,6 +125,20 @@ func do(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 
 func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Fatalf("error content type = %q, want application/json", got)
+	}
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("response is not JSON: %q (%v)", rec.Body.String(), err)
+	}
+	if len(envelope) != 1 || envelope["error"] == nil {
+		t.Fatalf("error envelope keys = %v, want only error", envelope)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(envelope["error"], &fields); err != nil || len(fields) != 2 || fields["code"] == nil || fields["message"] == nil {
+		t.Fatalf("error fields = %v, want exactly code and message", fields)
+	}
 	var body struct {
 		Error struct {
 			Code    string `json:"code"`
@@ -134,10 +148,21 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("response is not the error shape: %q (%v)", rec.Body.String(), err)
 	}
-	if body.Error.Message == "" {
-		t.Fatalf("error has no message: %q", rec.Body.String())
+	if body.Error.Code == "" || body.Error.Message == "" {
+		t.Fatalf("error must have code and message: %q", rec.Body.String())
 	}
 	return body.Error.Code
+}
+
+func TestWriteJSONEncodeFailureUsesErrorEnvelope(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeJSON(rec, http.StatusOK, make(chan int))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if got := errorCode(t, rec); got != "internal_error" {
+		t.Fatalf("error code = %q, want internal_error", got)
+	}
 }
 
 func decodeNote(t *testing.T, rec *httptest.ResponseRecorder) store.Note {
@@ -177,6 +202,9 @@ func TestCreateNote(t *testing.T) {
 		{"title too long", `{"title":"` + longTitle + `"}`, http.StatusBadRequest, "validation_error"},
 		{"body too big", `{"title":"t","body":"` + hugeBody + `"}`, http.StatusBadRequest, "validation_error"},
 		{"malformed json", `{bad`, http.StatusBadRequest, "invalid_json"},
+		{"unknown field", `{"title":"x","unexpected":true}`, http.StatusBadRequest, "invalid_json"},
+		{"trailing JSON value", `{"title":"x"} {}`, http.StatusBadRequest, "invalid_json"},
+		{"request too large", `{"title":"x","body":"` + strings.Repeat("x", maxRequestBodyBytes) + `"}`, http.StatusBadRequest, "invalid_json"},
 		{"empty body", ``, http.StatusBadRequest, "invalid_json"},
 	}
 	for _, tc := range tests {
@@ -217,6 +245,8 @@ func TestGetNote(t *testing.T) {
 		{"another user's note", "/notes/2", http.StatusNotFound, "not_found"},
 		{"missing", "/notes/999", http.StatusNotFound, "not_found"},
 		{"not a number", "/notes/abc", http.StatusBadRequest, "invalid_id"},
+		{"zero id", "/notes/0", http.StatusBadRequest, "invalid_id"},
+		{"negative id", "/notes/-1", http.StatusBadRequest, "invalid_id"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -250,6 +280,7 @@ func TestDeleteNote(t *testing.T) {
 		{"another user's note", "/notes/2", http.StatusNotFound, "not_found", 0},
 		{"missing", "/notes/999", http.StatusNotFound, "not_found", 0},
 		{"not a number", "/notes/abc", http.StatusBadRequest, "invalid_id", 0},
+		{"zero id", "/notes/0", http.StatusBadRequest, "invalid_id", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -321,6 +352,10 @@ func TestUpdateNote(t *testing.T) {
 		{"another user's note", "/notes/2", `{"title":"hijack"}`, http.StatusNotFound, "not_found", nil},
 		{"missing", "/notes/999", `{"title":"x"}`, http.StatusNotFound, "not_found", nil},
 		{"not a number", "/notes/abc", `{"title":"x"}`, http.StatusBadRequest, "invalid_id", nil},
+		{"negative id", "/notes/-1", `{"title":"x"}`, http.StatusBadRequest, "invalid_id", nil},
+		{"unknown field", "/notes/1", `{"title":"x","unexpected":true}`, http.StatusBadRequest, "invalid_json", nil},
+		{"trailing JSON value", "/notes/1", `{"title":"x"} {}`, http.StatusBadRequest, "invalid_json", nil},
+		{"request too large", "/notes/1", `{"body":"` + strings.Repeat("x", maxRequestBodyBytes) + `"}`, http.StatusBadRequest, "invalid_json", nil},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -12,10 +13,11 @@ import (
 )
 
 const (
-	maxTitleChars = 200
-	maxBodyBytes  = 51200
-	defaultLimit  = 20
-	maxLimit      = 100
+	maxTitleChars       = 200
+	maxBodyBytes        = 51200
+	maxRequestBodyBytes = 1 << 20
+	defaultLimit        = 20
+	maxLimit            = 100
 )
 
 type Server struct {
@@ -118,8 +120,7 @@ func (s *Server) createNoteHandler(w http.ResponseWriter, r *http.Request) {
 		Body   string `json:"body"`
 		Pinned bool   `json:"pinned"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
@@ -155,9 +156,9 @@ func (s *Server) getNoteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parseNoteID(r.PathValue("id"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a number")
+		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a positive number")
 		return
 	}
 
@@ -182,10 +183,10 @@ func (s *Server) DeleteNoteHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parseNoteID(r.PathValue("id"))
 
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a number")
+		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a positive number")
 		return
 	}
 
@@ -207,9 +208,9 @@ func (s *Server) updateNoteHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
 		return
 	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	id, err := parseNoteID(r.PathValue("id"))
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a number")
+		writeError(w, http.StatusBadRequest, "invalid_id", "id must be a positive number")
 		return
 	}
 
@@ -219,7 +220,7 @@ func (s *Server) updateNoteHandler(w http.ResponseWriter, r *http.Request) {
 		Pinned   *bool   `json:"pinned"`
 		Archived *bool   `json:"archived"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeRequest(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_json", "request body must be valid JSON")
 		return
 	}
@@ -262,11 +263,37 @@ func (s *Server) updateNoteHandler(w http.ResponseWriter, r *http.Request) {
 
 }
 
+func decodeRequest(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		return err
+	}
+	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
+		if err == nil {
+			return errors.New("request body must contain exactly one JSON value")
+		}
+		return err
+	}
+	return nil
+}
+
+func parseNoteID(raw string) (int64, error) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id < 1 {
+		return 0, errors.New("id must be a positive number")
+	}
+	return id, nil
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	js, err := json.Marshal(v)
 	if err != nil {
 		slog.Error("encode response", "error", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"error":{"code":"internal_error","message":"something went wrong"}}`)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
