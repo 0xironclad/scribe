@@ -1,5 +1,9 @@
 # scribe
 
+## Live API
+
+The API is deployed at <https://scribe-jqvc.onrender.com>. Check service health at <https://scribe-jqvc.onrender.com/healthz>. The free-tier service may take about a minute to wake after a period without traffic.
+
 ## Run
 
 ```sh
